@@ -6,7 +6,10 @@ Converts tokens into an Abstract Syntax Tree (AST), which for now is just a list
 instructions. 
 """.
 
--export([parse_instruction/1]).
+-export([parse_ix/1]).
+
+-include("lexer.hrl").
+-include("parser.hrl").
 
 -doc """
 Parses an instruction, which is an identifier followed by comma-seperated operands.
@@ -16,10 +19,11 @@ See `parse_operands/1` for how operands get parsed.
 Returns the parsed instruction and the remaining tokens as `{ok, Ix,
 RemainingTokens}` on success, or an error as `{error, Reason}` on failure.
 """.
-parse_instruction([{ident, Mnemonic} | Tokens]) ->
+-spec parse_ix([token()]) -> {ok, ix(), Rest} | {error, parse_error()} when Rest :: [token()].
+parse_ix([#token{kind = ident, lexeme = Lexeme, line = Line} | Tokens]) when is_binary(Lexeme) ->
     case parse_operands(Tokens) of
         {ok, Operands, RemainingTokens} ->
-            Ix = {ix, Mnemonic, Operands},
+            Ix = #ix{mnemonic = Lexeme, operands = Operands, line = Line},
             {ok, Ix, RemainingTokens};
         {error, _} = Err ->
             Err
@@ -31,11 +35,14 @@ Operands, RemainingTokens}`, or  an error as `{error, Reason}`.
 
 See `parse_operand/1` for how an operand gets parsed. 
 """.
-parse_operands([newline | Tokens]) ->
+
+-spec parse_operands([token()]) -> {ok, [operand()], Rest} | {error, parse_error()} when
+    Rest :: [token()].
+parse_operands([#token{kind = newline} | Tokens]) ->
     {ok, [], Tokens};
-parse_operands(Tokens) ->
+parse_operands([#token{line = Line} | _] = Tokens) ->
     case parse_operand(Tokens) of
-        {ok, Operand, [comma | Rest]} ->
+        {ok, Operand, [#token{kind = comma} | Rest]} ->
             case parse_operands(Rest) of
                 {ok, TrailingOperands, Rest1} ->
                     Operands = [Operand | TrailingOperands],
@@ -43,10 +50,10 @@ parse_operands(Tokens) ->
                 {error, _} = Err ->
                     Err
             end;
-        {ok, Operand, [newline | Rest]} ->
+        {ok, Operand, [#token{kind = newline} | Rest]} ->
             {ok, [Operand], Rest};
-        {ok, _, _} ->
-            {error, expected_comma};
+        {ok, _, [#token{kind = Kind} | _Rest]} ->
+            {error, #parse_error{kind = {expected, [comma], Kind}, line = Line}};
         {error, _} = Err ->
             Err
     end.
@@ -56,27 +63,49 @@ Parses an operand, which is either an integer literal or an identifier for now.
 
 Returns the parsed operand and the remaining tokens as `{ok, Operand, RemainingTokens}` on success, or an error as `{error, Reason}` on failure.
 """.
-parse_operand([{int, _} = Operand | Tokens]) -> {ok, Operand, Tokens};
-parse_operand([{ident, _} = Operand | Tokens]) -> {ok, Operand, Tokens};
-parse_operand(_) -> {error, expected_operand}.
+-spec parse_operand([token()]) -> {ok, operand(), Rest} | {error, parse_error()} when
+    Rest :: [token()].
+parse_operand([#token{kind = int, lexeme = Lexeme} | Tokens]) when is_binary(Lexeme) ->
+    case string:to_integer(binary_to_list(Lexeme)) of
+        {Int, ""} -> {ok, {int, Int}, Tokens}
+    end;
+parse_operand([#token{kind = ident, lexeme = Lexeme} | Tokens]) when is_binary(Lexeme) ->
+    Label = {label, Lexeme},
+    {ok, Label, Tokens};
+parse_operand([#token{kind = Kind, line = Line}]) ->
+    {error, #parse_error{kind = {expected, [int, ident], Kind}, line = Line}}.
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
 parse_instruction_test() ->
-    Tokens = [{ident, ~"nop"}, newline],
-    ?assertEqual({ok, {ix, ~"nop", []}, []}, parse_instruction(Tokens)).
+    Tokens = [#token{kind = ident, lexeme = ~"nop", line = 1}, #token{kind = newline, line = 1}],
+    ?assertMatch({ok, #ix{mnemonic = ~"nop", operands = []}, []}, parse_ix(Tokens)).
 
 parse_operands_test() ->
-    ?assertEqual({ok, [], []}, parse_operands([newline])),
-    ?assertEqual({ok, [{ident, ~"r0"}], []}, parse_operands([{ident, ~"r0"}, newline])),
-    ?assertEqual(
-        {error, expected_comma},
-        parse_operands([{ident, ~"r0"}, {int, ~"8"}, newline])
+    ?assertMatch({ok, [], []}, parse_operands([#token{kind = newline, line = 1}])),
+    ?assertMatch(
+        {ok, [{label, ~"r0"}], []},
+        parse_operands([
+            #token{kind = ident, lexeme = ~"r0", line = 1}, #token{kind = newline, line = 1}
+        ])
     ),
-    ?assertEqual(
-        {ok, [{ident, ~"r0"}, {int, ~"8"}], []},
-        parse_operands([{ident, ~"r0"}, comma, {int, ~"8"}, newline])
+    ?assertMatch(
+        {error, #parse_error{kind = {expected, [comma], int}}},
+        parse_operands([
+            #token{kind = ident, lexeme = ~"r0", line = 1},
+            #token{kind = int, lexeme = ~"8", line = 1},
+            #token{kind = newline, line = 1}
+        ])
+    ),
+    ?assertMatch(
+        {ok, [{label, ~"r0"}, {int, 8}], []},
+        parse_operands([
+            #token{kind = ident, lexeme = ~"r0", line = 1},
+            #token{kind = comma, line = 1},
+            #token{kind = int, lexeme = ~"8", line = 1},
+            #token{kind = newline, line = 1}
+        ])
     ).
 
 -endif.

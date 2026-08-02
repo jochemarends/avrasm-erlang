@@ -2,6 +2,9 @@
 
 -export([encode_ix/1]).
 
+-include("parser.hrl").
+-include("encoder.hrl").
+
 -moduledoc """
 Encoder for AVR assembly.   
 
@@ -13,16 +16,17 @@ Encodes an instruction to it's machine code representation.
 
 Returns `{ok, Binary}` on success, or an error as `{error, Reason}` on failure.
 """.
-encode_ix({ix, Mnemonic, _Operands}) ->
+-spec encode_ix(ix()) -> {ok, binary()} | {error, encode_error()}.
+encode_ix(#ix{mnemonic = Mnemonic, line = Line}) ->
     case Mnemonic of
         ~"nop" -> {ok, <<0:16>>};
-        _ -> {error, unsupported_mnemonic}
+        _ -> {error, #encode_error{kind = {unsupported_mnemonic, Mnemonic}, line = Line}}
     end.
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
 encode_ix_test() ->
-    ?assertEqual({ok, <<0:16>>}, encode_ix({ix, ~"nop", []})).
+    ?assertEqual({ok, <<0:16>>}, encode_ix(#ix{mnemonic = ~"nop", operands = [], line = 1})).
 
 -endif.

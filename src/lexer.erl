@@ -16,6 +16,8 @@ ignored except for newlines.
 
 -export([lex/1]).
 
+-include("lexer.hrl").
+
 -define(IS_LETTER(C), (C >= $a andalso C =< $z orelse C >= $A andalso C =< $Z)).
 
 -define(IS_DIGIT(C), (C >= $0 andalso C =< $9)).
@@ -25,26 +27,29 @@ ignored except for newlines.
 -doc """
 Turns a binary into a list of tokens.
 """.
-lex(Input) -> lex(Input, []).
+-spec lex(binary()) -> [token()].
+lex(Input) -> lex(Input, [], 1).
 
-lex(<<>>, Tokens) ->
+-spec lex(binary(), [token()], pos_integer()) -> [token()].
+lex(<<>>, Tokens, _Line) ->
     lists:reverse(Tokens);
-lex(Input, Tokens) ->
-    {Token, Rest} = tokenize(Input),
-    lex(Rest, [Token | Tokens]).
+lex(Input, Tokens, Line) ->
+    {Token, Rest} = tokenize(Input, Line),
+    lex(Rest, [Token | Tokens], Line).
 
-tokenize(<<C, Rest/binary>>) when ?IS_LETTER(C) ->
-    read_ident(Rest, <<C>>);
-tokenize(<<C, Rest/binary>>) when ?IS_DIGIT(C) ->
-    read_int(Rest, <<C>>);
-tokenize(<<$,, Rest/binary>>) ->
-    {comma, Rest};
-tokenize(<<$\n, Rest/binary>>) ->
-    {newline, Rest};
-tokenize(<<C, Rest/binary>>) when ?IS_WHITESPACE(C) ->
-    tokenize(Rest);
-tokenize(<<C, Rest/binary>>) ->
-    {{illegal, <<C>>}, Rest}.
+-spec tokenize(binary(), pos_integer()) -> {token(), Rest} when Rest :: binary().
+tokenize(<<C, Rest/binary>>, Line) when ?IS_LETTER(C) ->
+    read_ident(Rest, <<C>>, Line);
+tokenize(<<C, Rest/binary>>, Line) when ?IS_DIGIT(C) ->
+    read_int(Rest, <<C>>, Line);
+tokenize(<<$,, Rest/binary>>, Line) ->
+    {#token{kind = comma, line = Line}, Rest};
+tokenize(<<$\n, Rest/binary>>, Line) ->
+    {#token{kind = newline, line = Line}, Rest};
+tokenize(<<C, Rest/binary>>, Line) when ?IS_WHITESPACE(C) ->
+    tokenize(Rest, Line);
+tokenize(<<C, Rest/binary>>, Line) ->
+    {#token{kind = illegal, lexeme = <<C>>, line = Line}, Rest}.
 
 -doc """
 Returns leading letters as an identifier or keyword token, plus the remaining input. 
@@ -56,10 +61,11 @@ Returns leading letters as an identifier or keyword token, plus the remaining in
 {{ident, ~"foo"}, ~""}
 ```
 """.
-read_ident(<<C, Rest/binary>>, Acc) when ?IS_LETTER(C); ?IS_DIGIT(C) ->
-    read_ident(Rest, <<Acc/binary, C>>);
-read_ident(Rest, Acc) ->
-    {tokenize_word(Acc), Rest}.
+-spec read_ident(binary(), binary(), pos_integer()) -> {token(), Rest} when Rest :: binary().
+read_ident(<<C, Rest/binary>>, Acc, Line) when ?IS_LETTER(C); ?IS_DIGIT(C) ->
+    read_ident(Rest, <<Acc/binary, C>>, Line);
+read_ident(Rest, Acc, Line) ->
+    {tokenize_word(Acc, Line), Rest}.
 
 -doc """
 Returns leading decimal digits as an integer token, plus the remaining input.
@@ -71,34 +77,51 @@ Returns leading decimal digits as an integer token, plus the remaining input.
 {{int, ~"123"}, ~"abc"}
 ```
 """.
-read_int(<<C, Rest/binary>>, Acc) when ?IS_DIGIT(C) ->
-    read_int(Rest, <<Acc/binary, C>>);
-read_int(Rest, Acc) ->
-    {{int, Acc}, Rest}.
+-spec read_int(binary(), binary(), pos_integer()) -> {token(), Rest} when Rest :: binary().
+read_int(<<C, Rest/binary>>, Acc, Line) when ?IS_DIGIT(C) ->
+    read_int(Rest, <<Acc/binary, C>>, Line);
+read_int(Rest, Acc, Line) ->
+    Token = #token{kind = int, lexeme = Acc, line = Line},
+    {Token, Rest}.
 
 -doc """
 Maps a word to a keyword, or else treats it as an identifier.
 """.
-tokenize_word(Ident) -> {ident, Ident}.
+-spec tokenize_word(binary(), pos_integer()) -> token().
+tokenize_word(Ident, Line) -> #token{kind = ident, lexeme = Ident, line = Line}.
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
 
 lex_test() ->
-    ?assertEqual([{int, ~"1"}, comma, {ident, ~"foo"}], lex(~"1, foo")),
-    ?assertEqual([{illegal, ~"~"}], lex(~"~")),
-    ?assertEqual(
-        [{ident, ~"mov"}, {ident, ~"r16"}, comma, {int, ~"0"}, newline, {ident, ~"nop"}],
+    ?assertMatch(
+        [
+            #token{kind = int, lexeme = ~"1"},
+            #token{kind = comma},
+            #token{kind = ident, lexeme = ~"foo"}
+        ],
+        lex(~"1, foo")
+    ),
+    ?assertMatch([#token{kind = illegal, lexeme = ~"~"}], lex(~"~")),
+    ?assertMatch(
+        [
+            #token{kind = ident, lexeme = ~"mov"},
+            #token{kind = ident, lexeme = ~"r16"},
+            #token{kind = comma},
+            #token{kind = int, lexeme = ~"0"},
+            #token{kind = newline},
+            #token{kind = ident, lexeme = ~"nop"}
+        ],
         lex(~"mov r16, 0\nnop")
     ).
 
 read_ident_test() ->
-    ?assertEqual({{ident, ~"foo"}, ~""}, read_ident(~"foo", <<>>)).
+    ?assertMatch({#token{kind = ident, lexeme = ~"foo"}, ~""}, read_ident(~"foo", <<>>, 1)).
 
 read_int_test() ->
-    ?assertEqual({{int, ~"123"}, ~"abc"}, read_int(~"123abc", <<>>)).
+    ?assertMatch({#token{kind = int, lexeme = ~"123"}, ~"abc"}, read_int(~"123abc", <<>>, 1)).
 
 tokenize_word_test() ->
-    ?assertEqual({ident, ~"foo123"}, tokenize_word(~"foo123")).
+    ?assertMatch(#token{kind = ident, lexeme = ~"foo123"}, tokenize_word(~"foo123", 1)).
 
 -endif.
