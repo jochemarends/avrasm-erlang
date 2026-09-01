@@ -69,6 +69,20 @@ parse_operand([#token{kind = int, lexeme = Lexeme} | Tokens]) when is_binary(Lex
     case string:to_integer(binary_to_list(Lexeme)) of
         {Int, ""} -> {ok, {int, Int}, Tokens}
     end;
+parse_operand([#token{kind = ident, lexeme = <<$r, Rest/binary>> = Lexeme} | Tokens]) ->
+    case string:to_integer(binary_to_list(Rest)) of
+        {Int, ""} when Int >= 0, Int =< 31 ->
+            case Rest of
+                ~"0" ->
+                    {ok, {register, Int}, Tokens};
+                <<"0", _/binary>> ->
+                    {ok, {label, Lexeme}, Tokens};
+                _ ->
+                    {ok, {register, Int}, Tokens}
+            end;
+        _ ->
+            {ok, {label, Lexeme}, Tokens}
+    end;
 parse_operand([#token{kind = ident, lexeme = Lexeme} | Tokens]) when is_binary(Lexeme) ->
     Label = {label, Lexeme},
     {ok, Label, Tokens};
@@ -85,7 +99,7 @@ parse_instruction_test() ->
 parse_operands_test() ->
     ?assertMatch({ok, [], []}, parse_operands([#token{kind = newline, line = 1}])),
     ?assertMatch(
-        {ok, [{label, ~"r0"}], []},
+        {ok, [{register, 0}], []},
         parse_operands([
             #token{kind = ident, lexeme = ~"r0", line = 1}, #token{kind = newline, line = 1}
         ])
@@ -99,11 +113,28 @@ parse_operands_test() ->
         ])
     ),
     ?assertMatch(
-        {ok, [{label, ~"r0"}, {int, 8}], []},
+        {ok, [{label, ~"foo"}, {int, 8}], []},
         parse_operands([
-            #token{kind = ident, lexeme = ~"r0", line = 1},
+            #token{kind = ident, lexeme = ~"foo", line = 1},
             #token{kind = comma, line = 1},
             #token{kind = int, lexeme = ~"8", line = 1},
+            #token{kind = newline, line = 1}
+        ])
+    ),
+    ?assertMatch(
+        {ok,
+            [
+                {label, ~"r00"},
+                {register, 31},
+                {label, ~"r32"}
+            ],
+            []},
+        parse_operands([
+            #token{kind = ident, lexeme = ~"r00", line = 1},
+            #token{kind = comma, line = 1},
+            #token{kind = ident, lexeme = ~"r31", line = 1},
+            #token{kind = comma, line = 1},
+            #token{kind = ident, lexeme = ~"r32", line = 1},
             #token{kind = newline, line = 1}
         ])
     ).
