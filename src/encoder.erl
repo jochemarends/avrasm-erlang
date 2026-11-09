@@ -1,6 +1,6 @@
 -module(encoder).
 
--export([encode_ix/1]).
+-export([encode_ix/1, ix_size/1]).
 
 -include("parser.hrl").
 -include("encoder.hrl").
@@ -75,6 +75,18 @@ ix_spec(~"jmp") -> [{int, 22}];
 ix_spec(~"out") -> [{int, 6}, {register, 0, 31}];
 ix_spec(~"ldi") -> [{register, 16, 31}, {int, 8}];
 ix_spec(_) -> error.
+
+-doc """
+Obtain the number of words the machine code of instruction is wide.
+""".
+-spec ix_size(binary()) -> pos_integer() | error.
+ix_size(~"nop") -> 1;
+ix_size(~"adc") -> 1;
+ix_size(~"add") -> 1;
+ix_size(~"jmp") -> 2;
+ix_size(~"out") -> 1;
+ix_size(~"ldi") -> 1;
+ix_size(_) -> error.
 
 -spec validate_ix(ix()) -> ok | {error, encode_error()}.
 validate_ix(Ix) ->
