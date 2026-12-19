@@ -1,13 +1,25 @@
 -module(lexer).
 -moduledoc """
-Lexer for AVR assembly source code.
+Lexer for AVR assembly source code, following common AVR assembly syntax conventions.
 
-A lexer breaks up the source code into small units called tokens. The lexer
-supports identifiers, integer literals, and the comma operator. Whitespace is
-ignored except for newline characters.
+Whitespace is ignored, except for newlines, which are important for parsing.
+
+Identifiers start with an alphabetic character or underscore, followed by zero
+or more alphanumeric characters or underscores.
+
+Directives start with a period (.).
+
+Numbers consist of one or more decimal digits (`0` through `9`), without a sign or separator.
 """.
 
--export([lex/1]).
+-export([
+    lex/1,
+    tokenize/2,
+    scan_ident/1,
+    scan_ident_tail/2,
+    scan_digits/2,
+    read_directive/2
+]).
 
 -include("lexer.hrl").
 
@@ -18,7 +30,9 @@ ignored except for newline characters.
 -define(IS_WHITESPACE(C), (C =:= $\s orelse C =:= $\t orelse C =:= $\n orelse C =:= $\r)).
 
 -doc """
-Turns a binary into a list of tokens.
+Performs lexical tokenization on a binary.
+
+Returns a list of tokens on success, or the first encountered error.
 """.
 -spec lex(binary()) -> {ok, [token()]} | {error, lex_error()}.
 lex(Input) -> lex(Input, [], 1).
@@ -32,9 +46,15 @@ lex(Input, Tokens, Line) ->
         lex(Rest, [Token | Tokens], Line)
     end.
 
+-doc """
+Reads the next lexical token from a binary.
+
+Returns the token and the remaining binary on success, or an error on failure.
+""".
 -spec tokenize(binary(), pos_integer()) -> {ok, token(), Rest :: binary()} | {error, lex_error()}.
 tokenize(<<C, Rest0/binary>>, Line) when ?IS_LETTER(C); C =:= <<$_>> ->
-    {Token, Rest1} = read_ident(Rest0, <<C>>, Line),
+    {Ident, Rest1} = scan_ident_tail(Rest0, <<C>>),
+    Token = #token{kind = ident, lexeme = Ident, line = Line},
     {ok, Token, Rest1};
 tokenize(<<C, Rest0/binary>>, Line) when ?IS_DIGIT(C) ->
     {Digits, Rest1} = scan_digits(Rest0, <<C>>),
@@ -54,11 +74,13 @@ tokenize(<<C, _/binary>>, Line) ->
     {error, #lex_error{kind = {illegal_char, <<C>>}, line = Line}}.
 
 -doc """
-Reads a leading identifier, which is an alphabetic character or underscore,
-followed by any number of alpanumeric characters or underscores.
+Reads a leading identifier from a binary.
 
-Returns the identifier as `{ok, Ident, Rest}` on success, or `error` when the
-first character is not alphabetic or an underscore.
+Identifiers start with an alphabetic character or underscore, followed by zero
+or more alphanumeric characters or underscores.
+
+Returns the read identifier as a binary on success, or `error` if the first
+character is neither alphabetic nor an underscore.
 """.
 -spec scan_ident(binary()) -> {ok, Ident :: binary(), Rest :: binary()} | error.
 scan_ident(<<C, Rest0/binary>>) when ?IS_LETTER(C); C =:= $_ ->
@@ -70,9 +92,11 @@ scan_ident(_)  ->
 -doc """
 Appends leading alphanumeric characters or underscores to an accumulator.
 
-In contrast to `scan_ident/1`, this function never returns an error. Ensuring
-the identifier has a valid start is the caller's responsibility, and an empty
-tail is valid after all.
+In contrast to `scan_ident/1`, this function never returns an error because the
+accumulator is expected to already contain a valid identifier and the tail can
+be empty.
+
+Returns the updated accumulator and the remaining binary.
 """.
 -spec scan_ident_tail(binary(), nonempty_binary()) -> {Ident :: binary(), Rest :: binary()}.
 scan_ident_tail(<<C, Rest/binary>>, Acc) when ?IS_LETTER(C); ?IS_DIGIT(C); C =:= $_ ->
@@ -81,7 +105,9 @@ scan_ident_tail(Rest, Acc) ->
     {Acc, Rest}.
 
 -doc """
-Appends leading digits, using Western Arabic numerals (0-9), to an accumulator.
+Appends leading digits (`0` through `9`) to an accumulator.
+
+Returns the updated accumulator and the remaining binary.
 """.
 -spec scan_digits(binary(), binary()) -> {Digits :: binary(), Rest :: binary()}.
 scan_digits(<<C, Rest/binary>>, Acc) when ?IS_DIGIT(C) ->
@@ -90,22 +116,12 @@ scan_digits(Rest, Acc) ->
     {Acc, Rest}.
 
 -doc """
-Returns leading letters and digits as an identifier or keyword token, plus the
-remaining input.
-""".
--spec read_ident(binary(), nonempty_binary(), pos_integer()) -> {token(), Rest :: binary()}.
-read_ident(Bin, Acc, Line) ->
-    {Ident, Rest} = scan_ident_tail(Bin, Acc),
-    Token = #token{kind = ident, lexeme = Ident, line = Line},
-    {Token, Rest}.
+Reads a leading identifier from a binary and interprets it as a directive.
 
--doc """
-Parses the leading characters as an identifier, following the same rules as
-`scan_ident/1`). If the identifier corresponds to a directive, returns a
-directive token as `{ok, Token, RemainingTokens}`; otherwise, returns an error
-as `{error, Reason, RemainingTokens}`.
-
+The directive is read following the same rules as `scan_ident/1`.
 The '.' character introducing the directive must not have been consumed yet.
+
+Returns the directive as a token on success, or an error on failure.
 """.
 -spec read_directive(nonempty_binary(), pos_integer()) -> {ok, token(), Rest :: binary()} | {error, lex_error()}.
 read_directive(<<$., AfterDot/binary>>, Line) ->
@@ -147,12 +163,6 @@ lex_test() ->
     ?assertMatch(
         {error, #lex_error{kind = {illegal_char, ~"~"}}},
         lex(~"~")
-    ).
-
-read_ident_test() ->
-    ?assertMatch(
-        {#token{kind = ident, lexeme = ~"foo"}, ~""},
-        read_ident(~"foo", <<>>, 1)
     ).
 
 read_directive_test() ->
