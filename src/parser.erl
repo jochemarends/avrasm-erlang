@@ -1,55 +1,75 @@
 -module(parser).
 -moduledoc """
-Parser for AVR assembly.
+Parser for AVR asembly tokens, following common AVR assembly syntax
+conventions.
 
-Converts tokens into an Abstract Syntax Tree (AST), which for now is just a list of
-instructions. 
+The parser module follows the following grammar, expressed in EBNF notation:
+
+    PROGRAM     = [LABEL], [INSTRUCTION], {NEWLINE, [LABEL], [INSTRUCTION]};
+    LABEL       = IDENTIFIER, ":" ;
+    INSTRUCTION = IDENTIFIER, [OPERANDS] ;
+    OPERANDS    = OPERAND, {",", OPERAND} ;
+    OPERAND     = INTEGER | IDENTIFIER ;
 """.
 
--export([parse/1]).
+-export([
+    parse/1,
+    parse_label/1,
+    parse_ix/1,
+    parse_operands/1,
+    parse_operand/1
+]).
 
 -include("lexer.hrl").
 -include("parser.hrl").
 
 -doc """
-Parses a label or instruction.
+Parses either a label or an instruction.
 
-Returns the parsed statement as `{ok, Stmt, RemainingTokens}` on success, or an
-error as `{error, Reason}` on failure. If there are no tokens left, or these
-did not have a meaningful result (like a newline), {ok, `end_of_input`, []} is
-returned.
+Returns the parsed construct and the remaining tokens on success, or an error
+on failure.
+
+If the input contains no tokens that form a label or instruction, but is still
+valid (e.g. a newline), `{ok, done, []}` is returned.
 """.
--spec parse([token()]) -> {ok, label() | ix() | end_of_input, Rest} | {error, parse_error()} when Rest :: [token()].
+-spec parse([token()]) -> {ok, label() | ix() | done, Rest} | {error, parse_error()} when
+    Rest :: [token()].
 parse([#token{kind = ident}, #token{kind = colon} | _] = Tokens) ->
     parse_label(Tokens);
-
 parse([#token{kind = ident} | _] = Tokens) ->
     parse_ix(Tokens);
-
 parse([#token{kind = newline} | Tokens]) ->
     parse(Tokens);
-
-parse([#token{line = Line} | _ ]) ->
-    {error, #parse_error{kind = expected_label_or_ix, line = Line}};
-
+parse([#token{kind = Kind, line = Line} | _]) ->
+    Error = #parse_error{
+        kind = {expected, label_or_ix, Kind},
+        line = Line
+    },
+    {error, Error};
 parse([]) ->
-    {ok, end_of_input, []}.
+    {ok, done, []}.
 
 -doc """
 Parses a label, which is an identifier followed by a colon.
+
+Returns the parsed label and the remaining tokens on success, or an error on
+failure.
 """.
 -spec parse_label([token()]) -> {ok, label(), Rest} | {error, parse_error()} when Rest :: [token()].
-parse_label([#token{kind = ident, lexeme = Lexeme} = Token, #token{kind = colon} | Tokens]) when is_binary(Lexeme) ->
+parse_label([#token{kind = ident, lexeme = Lexeme} = Token, #token{kind = colon} | Tokens]) when
+    is_binary(Lexeme)
+->
     Label = #label{name = Lexeme, line = Token#token.line},
     {ok, Label, Tokens}.
 
 -doc """
-Parses an instruction, which is an identifier followed by comma-seperated operands.
+Parses an instruction, which is an identifier followed by comma-seperated
+operands.
 
-See `parse_operands/1` for how operands get parsed. 
+The operands are parsed using `parse_operands/1`.
 
-Returns the parsed instruction and the remaining tokens as `{ok, Ix,
-RemainingTokens}` on success, or an error as `{error, Reason}` on failure.
+Returns the parsed instruction and the remaining tokens on success, or an error
+on failure.
 """.
 -spec parse_ix([token()]) -> {ok, ix(), Rest} | {error, parse_error()} when Rest :: [token()].
 parse_ix([#token{kind = ident, lexeme = Lexeme, line = Line} | Tokens]) when is_binary(Lexeme) ->
@@ -62,12 +82,12 @@ parse_ix([#token{kind = ident, lexeme = Lexeme, line = Line} | Tokens]) when is_
     end.
 
 -doc """
-Parses comma separated operands and returns them with remaining tokens as `{ok,
-Operands, RemainingTokens}`, or  an error as `{error, Reason}`.
+Parses comma-separated operands.
 
-See `parse_operand/1` for how an operand gets parsed. 
+Each operand is parsed using `parse_operand/1`.
+
+Returns the parsed operands on success, or an error on failure.
 """.
-
 -spec parse_operands([token()]) -> {ok, [operand()], Rest} | {error, parse_error()} when
     Rest :: [token()].
 parse_operands([#token{kind = newline} | Tokens]) ->
@@ -87,15 +107,18 @@ parse_operands([#token{line = Line} | _] = Tokens) ->
         {ok, Operand, [] = Rest} ->
             {ok, [Operand], Rest};
         {ok, _, [#token{kind = Kind} | _Rest]} ->
-            {error, #parse_error{kind = {expected_comma, Kind}, line = Line}};
+            {error, #parse_error{kind = {expected, comma, Kind}, line = Line}};
         {error, _} = Err ->
             Err
     end.
 
 -doc """
-Parses an operand, which is either an integer literal or an identifier for now.
+Parses an operand, which is either an integer or an identifier.
 
-Returns the parsed operand and the remaining tokens as `{ok, Operand, RemainingTokens}` on success, or an error as `{error, Reason}` on failure.
+Integer literals follow the lexical rules described in `m:lexer`.
+
+Returns the parsed operand and the remaining tokens on success, or an error on
+failure.
 """.
 -spec parse_operand([token()]) -> {ok, operand(), Rest} | {error, parse_error()} when
     Rest :: [token()].
@@ -121,7 +144,7 @@ parse_operand([#token{kind = ident, lexeme = Lexeme} | Tokens]) when is_binary(L
     Label = {label, Lexeme},
     {ok, Label, Tokens};
 parse_operand([#token{kind = Kind, line = Line}]) ->
-    {error, #parse_error{kind = {expected_operand, Kind}, line = Line}}.
+    {error, #parse_error{kind = {expected, operand, Kind}, line = Line}}.
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
@@ -143,7 +166,7 @@ parse_operands_test() ->
         ])
     ),
     ?assertMatch(
-        {error, #parse_error{kind = {expected_comma, int}}},
+        {error, #parse_error{kind = {expected, comma, int}}},
         parse_operands([
             #token{kind = ident, lexeme = ~"r0", line = 1},
             #token{kind = int, lexeme = ~"8", line = 1}
