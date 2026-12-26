@@ -20,7 +20,12 @@ Represents a directive.
 -doc """
 Describes the kind of a lexical token.
 """.
--type token_kind() :: comma | newline | ident | int | colon
+-type token_kind() ::
+    comma
+    | newline
+    | ident
+    | int
+    | colon
     | {directive, directive()}.
 
 -doc """

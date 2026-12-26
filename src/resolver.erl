@@ -2,7 +2,8 @@
 -export([
     resolve/1,
     collect/3,
-    substitute/3
+    substitute/3,
+    format_error_kind/1
 ]).
 
 -moduledoc """
@@ -33,7 +34,10 @@ Duplicate labels and or mnemonics cause an error.
 Returns the collected label identifiers with their corresponding
 offsets on success, or the first encountered error.
 """.
--spec collect([ix() | label()], non_neg_integer(), Labels) -> {ok, Labels} | {error, resolve_error()} when Labels :: #{binary() => non_neg_integer()}.
+-spec collect([ix() | label()], non_neg_integer(), Labels) ->
+    {ok, Labels} | {error, resolve_error()}
+when
+    Labels :: #{binary() => non_neg_integer()}.
 collect([], _, Labels) ->
     {ok, Labels};
 collect([#label{name = Ident, line = Line} | Program], Offset, Labels) ->
@@ -63,7 +67,10 @@ collect([#ix{mnemonic = Mnemonic, line = Line} | Program], Offset, Labels) ->
 Replaces labels in instruction operands with offsets from the given
 table. The labels produced by the parser are ignored.
 """.
--spec substitute([ix() | label()], Labels, [ix() | label()]) -> {ok, [ix() | label()]} | {error, resolve_error()} when Labels :: #{binary() => non_neg_integer()}.
+-spec substitute([ix() | label()], Labels, [ix() | label()]) ->
+    {ok, [ix() | label()]} | {error, resolve_error()}
+when
+    Labels :: #{binary() => non_neg_integer()}.
 substitute([], _, Acc) ->
     {ok, lists:reverse(Acc)};
 substitute([#ix{operands = Operands0, line = Line} = Ix0 | Rest], Labels, Acc) ->
@@ -78,7 +85,10 @@ substitute([#ix{operands = Operands0, line = Line} = Ix0 | Rest], Labels, Acc) -
 substitute([#label{} = Label | Rest], Labels, Acc) ->
     substitute(Rest, Labels, [Label | Acc]).
 
--spec substitute_operands([operand()], Labels, [operand()]) -> {ok, [operand()]} | {error, resolve_error_kind()} when Labels :: #{binary() => non_neg_integer()}.
+-spec substitute_operands([operand()], Labels, [operand()]) ->
+    {ok, [operand()]} | {error, resolve_error_kind()}
+when
+    Labels :: #{binary() => non_neg_integer()}.
 substitute_operands([], _, Acc) ->
     {ok, lists:reverse(Acc)};
 substitute_operands([{label, Ident} | Rest], Labels, Acc) ->
@@ -90,3 +100,14 @@ substitute_operands([{label, Ident} | Rest], Labels, Acc) ->
     end;
 substitute_operands([Operand | Rest], Labels, Acc) ->
     substitute_operands(Rest, Labels, [Operand | Acc]).
+
+-doc """
+Describes the kind of error encounterd while resolving labels.
+""".
+-spec format_error_kind(resolve_error_kind()) -> io_lib:chars().
+format_error_kind({duplicate_label, Ident}) ->
+    io_lib:format("duplicate label '~ts'", [Ident]);
+format_error_kind({undefined_label, Ident}) ->
+    io_lib:format("undefined label '~ts'", [Ident]);
+format_error_kind({unsupported_ix, Mnemonic}) ->
+    io_lib:format("unsupported instruction '~ts'", [Mnemonic]).

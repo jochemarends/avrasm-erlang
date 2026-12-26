@@ -13,15 +13,37 @@ The parser module follows the following grammar, expressed in EBNF notation:
 """.
 
 -export([
+    parse_tokens/1,
     parse/1,
     parse_label/1,
     parse_ix/1,
     parse_operands/1,
-    parse_operand/1
+    parse_operand/1,
+    format_error_kind/1
 ]).
 
 -include("lexer.hrl").
 -include("parser.hrl").
+
+-doc """
+Parses all tokens.
+
+Returns the parsed constructs on success, or an error on failure
+""".
+-spec parse_tokens([token()]) -> {ok, [label() | ix()]} | {error, parse_error()}.
+parse_tokens(Tokens) ->
+    parse_tokens(Tokens, []).
+
+-spec parse_tokens([token()], [label() | ix()]) -> {ok, [label() | ix()]} | {error, parse_error()}.
+parse_tokens(Tokens, Acc) ->
+    case parse(Tokens) of
+        {ok, done, []} ->
+            {ok, lists:reverse(Acc)};
+        {ok, Item, Rest} ->
+            parse_tokens(Rest, [Item | Acc]);
+        {error, _} = Error ->
+            Error
+    end.
 
 -doc """
 Parses either a label or an instruction.
@@ -32,7 +54,7 @@ on failure.
 If the input contains no tokens that form a label or instruction, but is still
 valid (e.g. a newline), `{ok, done, []}` is returned.
 """.
--spec parse([token()]) -> {ok, label() | ix() | done, Rest} | {error, parse_error()} when
+-spec parse([token()]) -> {ok, label() | ix(), Rest} | {ok, done, []} | {error, parse_error()} when
     Rest :: [token()].
 parse([#token{kind = ident}, #token{kind = colon} | _] = Tokens) ->
     parse_label(Tokens);
@@ -145,6 +167,19 @@ parse_operand([#token{kind = ident, lexeme = Lexeme} | Tokens]) when is_binary(L
     {ok, Label, Tokens};
 parse_operand([#token{kind = Kind, line = Line}]) ->
     {error, #parse_error{kind = {expected, operand, Kind}, line = Line}}.
+
+-doc """
+Describes the kind of parse error.
+""".
+-spec format_error_kind(parse_error_kind()) -> io_lib:chars().
+format_error_kind({expected, What, Found}) ->
+    Expected =
+        case What of
+            label_or_ix -> "a label or instruction";
+            comma -> lexer:format_token_kind(comma);
+            operand -> "an operand"
+        end,
+    io_lib:format("expected ~ts, found ~ts", [Expected, lexer:format_token_kind(Found)]).
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").

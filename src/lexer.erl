@@ -1,6 +1,7 @@
 -module(lexer).
 -moduledoc """
-Lexer for AVR assembly source code, following common AVR assembly syntax conventions.
+Lexer for AVR assembly source code, following common AVR assembly syntax
+conventions.
 
 Whitespace is ignored, except for newlines, which are important for parsing.
 
@@ -9,7 +10,8 @@ or more alphanumeric characters or underscores.
 
 Directives start with a period (.).
 
-Numbers consist of one or more decimal digits (`0` through `9`), without a sign or separator.
+Integers consist of one or more decimal digits (`0` through `9`), without a
+sign or separator.
 """.
 
 -export([
@@ -18,7 +20,9 @@ Numbers consist of one or more decimal digits (`0` through `9`), without a sign 
     scan_ident/1,
     scan_ident_tail/2,
     scan_digits/2,
-    read_directive/2
+    read_directive/2,
+    format_error_kind/1,
+    format_token_kind/1
 ]).
 
 -include("lexer.hrl").
@@ -86,7 +90,7 @@ character is neither alphabetic nor an underscore.
 scan_ident(<<C, Rest0/binary>>) when ?IS_LETTER(C); C =:= $_ ->
     {Ident, Rest1} = scan_ident_tail(Rest0, <<C>>),
     {ok, Ident, Rest1};
-scan_ident(_)  ->
+scan_ident(_) ->
     error.
 
 -doc """
@@ -123,16 +127,19 @@ The '.' character introducing the directive must not have been consumed yet.
 
 Returns the directive as a token on success, or an error on failure.
 """.
--spec read_directive(nonempty_binary(), pos_integer()) -> {ok, token(), Rest :: binary()} | {error, lex_error()}.
+-spec read_directive(nonempty_binary(), pos_integer()) ->
+    {ok, token(), Rest :: binary()} | {error, lex_error()}.
 read_directive(<<$., AfterDot/binary>>, Line) ->
     case scan_ident(AfterDot) of
         {ok, Ident, Rest} ->
-            Directive = case Ident of
-                ~"dw" -> {ok, word};
-                _ ->
-                    Found = <<$., Ident/binary>>,
-                    {error, #lex_error{kind = {unknown_directive, Found}, line = Line}}
-            end,
+            Directive =
+                case Ident of
+                    ~"dw" ->
+                        {ok, word};
+                    _ ->
+                        Found = <<$., Ident/binary>>,
+                        {error, #lex_error{kind = {unknown_directive, Found}, line = Line}}
+                end,
 
             maybe
                 {ok, D} ?= Directive,
@@ -146,6 +153,30 @@ read_directive(<<$., AfterDot/binary>>, Line) ->
             Error = #lex_error{kind = {expected, ident, Found}, line = Line},
             {error, Error}
     end.
+
+-doc """
+Describes the kind of lexical error.
+""".
+-spec format_error_kind(lex_error_kind()) -> io_lib:chars().
+format_error_kind({illegal_char, Found}) ->
+    io_lib:format("illegal character '~c'", [Found]);
+format_error_kind({unknown_directive, Found}) ->
+    io_lib:format("unknown directive '~s'", [Found]);
+format_error_kind({expected, directive, Found}) ->
+    io_lib:format("expected a directive, found '~s'", [Found]);
+format_error_kind({expected, ident, Found}) ->
+    io_lib:format("expected an identifier, found '~s'", [Found]).
+
+-doc """
+Describes a token.
+""".
+-spec format_token_kind(token_kind()) -> io_lib:chars().
+format_token_kind(comma) -> "','";
+format_token_kind(colon) -> "':'";
+format_token_kind(newline) -> "end of line";
+format_token_kind(ident) -> "an identifier";
+format_token_kind(int) -> "an integer";
+format_token_kind({directive, word}) -> ".dw".
 
 -ifdef(TEST).
 -include_lib("eunit/include/eunit.hrl").
