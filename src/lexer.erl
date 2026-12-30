@@ -44,10 +44,14 @@ lex(Input) -> lex(Input, [], 1).
 -spec lex(binary(), [token()], pos_integer()) -> {ok, [token()]} | {error, lex_error()}.
 lex(<<>>, Tokens, _Line) ->
     {ok, lists:reverse(Tokens)};
-lex(Input, Tokens, Line) ->
+lex(Input, Tokens, Line0) ->
     maybe
-        {ok, Token, Rest} ?= tokenize(Input, Line),
-        lex(Rest, [Token | Tokens], Line)
+        {ok, Token, Rest} ?= tokenize(Input, Line0),
+        Line1 = case Token#token.kind of
+            newline -> Line0 + 1;
+            _ -> Line0
+        end,
+        lex(Rest, [Token | Tokens], Line1)
     end.
 
 -doc """
